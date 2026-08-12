@@ -1,0 +1,758 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Claude Code Usage Monitor</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --panel2: #1e2229; --border: #2a2f3a;
+    --text: #e6e8ec; --muted: #8a90a0; --accent: #7c9cff;
+    --good: #3ecf8e; --warn: #e8b34a; --bad: #e8586a;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      --bg: #f5f6f8; --panel: #ffffff; --panel2: #f0f1f4; --border: #dfe2e8;
+      --text: #1b1f27; --muted: #667; --accent: #3a5ce0;
+      --good: #1f9d64; --warn: #b3791a; --bad: #c33a4d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg); color: var(--text); font-size: 14px;
+  }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 20px; border-bottom: 1px solid var(--border);
+    position: sticky; top: 0; background: var(--bg); z-index: 5;
+  }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  header .meta { color: var(--muted); font-size: 12px; }
+  main { padding: 20px; max-width: 1100px; margin: 0 auto; }
+  .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 16px; }
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card .label { color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; margin-bottom: 6px; }
+  .card .value { font-size: 22px; font-weight: 650; }
+  .card .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+
+  .budget-card { grid-column: span 4; }
+  .budget-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+  .budget-row input {
+    width: 90px; background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 6px; padding: 5px 8px; font-size: 13px;
+  }
+  .bar-track { height: 10px; border-radius: 6px; background: var(--panel2); overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 6px; transition: width .3s ease, background .3s ease; }
+
+  .chart-title { font-size: 11px; color: var(--muted); text-align: center; margin-top: 6px; }
+  .chart-wrap { display: flex; gap: 8px; }
+  .y-axis { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end;
+    width: 46px; height: 90px; color: var(--muted); font-size: 10px; padding-right: 2px; }
+  .y-axis-label { position: absolute; transform: rotate(-90deg) translate(-50%, 0); transform-origin: left top;
+    font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .chart-area { flex: 1; position: relative; }
+  .chart-grid { position: absolute; left: 0; right: 0; top: 0; height: 90px; }
+  .chart-grid .gridline { position: absolute; left: 0; right: 0; border-top: 1px dashed var(--border); }
+  .chart { display: flex; align-items: flex-end; gap: 6px; height: 90px; margin: 0 0 4px; position: relative; }
+  .chart .col { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; z-index: 1; }
+  .chart .bar { width: 100%; background: var(--accent); border-radius: 3px 3px 0 0; min-height: 2px; }
+  .chart .day-label { font-size: 10px; color: var(--muted); white-space: nowrap; }
+  .chart .value-label { font-size: 11px; font-weight: 650; margin-bottom: 2px; white-space: nowrap; }
+  .x-axis-title { text-align: center; font-size: 10.5px; color: var(--muted); margin-top: 6px; }
+  .chart.chart--month { align-items: flex-start; }
+  .plot-box { width: 100%; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; }
+  .limit-line { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--bad); z-index: 4; pointer-events: none; }
+  .limit-label {
+    position: absolute; right: 2px; transform: translateY(-100%);
+    background: var(--panel); border: 1px solid var(--bad); color: var(--bad);
+    font-size: 10px; font-weight: 600; padding: 1px 6px; border-radius: 4px;
+    z-index: 5; white-space: nowrap; margin-top: -2px;
+  }
+
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; margin-bottom: 16px; }
+  .panel h2 { font-size: 13px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--border); font-weight: 600; }
+  .panel .body { padding: 6px 0; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 16px; font-size: 12.5px; }
+  th { color: var(--muted); font-weight: 500; font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+  th[data-field] { cursor: pointer; user-select: none; white-space: nowrap; }
+  th[data-field]:hover { color: var(--text); }
+  th[data-field].sorted { color: var(--accent); }
+  th .arrow { display: inline-block; margin-left: 3px; opacity: .8; }
+  .filter-row th { padding: 4px 16px 8px; position: relative; }
+  .col-filter {
+    width: 100%; background: var(--panel2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 5px; padding: 4px 6px; font-size: 11.5px; font-weight: 400; text-transform: none;
+  }
+  .col-filter.num-filter { text-align: right; }
+  .clear-filters {
+    font-size: 11px; color: var(--accent); cursor: pointer;
+    text-transform: none; font-weight: 500; white-space: nowrap;
+  }
+  .clear-filters:hover { text-decoration: underline; }
+  tbody tr { cursor: pointer; border-top: 1px solid var(--border); }
+  tbody tr:hover { background: var(--panel2); }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  .proj { color: var(--muted); font-size: 11px; }
+  .model-tag { display: inline-block; background: var(--panel2); border-radius: 4px; padding: 1px 6px; font-size: 10.5px; margin-right: 3px; color: var(--muted); }
+
+  .detail { display: none; background: var(--panel2); }
+  .detail.open { display: table-row; }
+  .detail td { padding: 0; }
+  .detail-summary {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px;
+    padding: 14px 16px; border-bottom: 1px solid var(--border); background: var(--panel);
+  }
+  .detail-summary .stat .k { font-size: 10px; text-transform: uppercase; letter-spacing: .03em; color: var(--muted); margin-bottom: 2px; }
+  .detail-summary .stat .v { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .detail-summary .stat .v.cost-highlight { color: var(--accent); font-size: 15px; }
+  .msg-list { max-height: 340px; overflow-y: auto; padding: 10px 16px; }
+  .msg { padding: 8px 0; border-bottom: 1px dashed var(--border); font-size: 12.5px; }
+  .msg:last-child { border-bottom: none; }
+  .msg .who { font-weight: 650; margin-right: 6px; }
+  .msg.user .who { color: var(--accent); }
+  .msg.assistant .who { color: var(--good); }
+  .msg .when { color: var(--muted); font-size: 10.5px; }
+  .msg .txt { white-space: pre-wrap; margin-top: 3px; color: var(--text); }
+  .msg .cost { color: var(--muted); font-size: 10.5px; margin-left: 6px; }
+
+  .tabs { display: flex; gap: 6px; padding: 10px 16px 0; }
+  .tab {
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 6px;
+    padding: 4px 10px; font-size: 12px; cursor: pointer; color: var(--muted);
+  }
+  .tab.active { color: var(--text); border-color: var(--accent); }
+  .empty { padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Claude Code Usage Monitor</h1>
+  <div class="meta" id="meta">loading…</div>
+</header>
+
+<main>
+  <div class="grid">
+    <div class="card" style="grid-column: span 2;">
+      <div class="label">Today's budget</div>
+      <div class="budget-row">
+        <span>$</span><input id="budgetInput" type="number" min="0" step="0.5" placeholder="set a daily budget">
+        <span id="budgetSummary" class="sub"></span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="budgetBar" style="width:0%; background:var(--good)"></div></div>
+    </div>
+
+    <div class="card" style="grid-column: span 2;">
+      <div class="label">Weekly hard limit</div>
+      <div class="budget-row">
+        <span>$</span><input id="weeklyBudgetInput" type="number" min="0" step="5" placeholder="100">
+        <span id="weeklySummary" class="sub"></span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" id="weeklyBar" style="width:0%; background:var(--good)"></div></div>
+      <div class="sub" id="weeklyProjection" style="margin-top:6px;"></div>
+    </div>
+
+    <div class="card"><div class="label">Cost today</div><div class="value" id="cToday">$0.00</div><div class="sub" id="cTodaySub">—</div></div>
+    <div class="card"><div class="label">Sessions today</div><div class="value" id="sToday">0</div><div class="sub" id="sTodaySub">—</div></div>
+    <div class="card"><div class="label">Prompts today</div><div class="value" id="pToday">0</div><div class="sub">user turns</div></div>
+    <div class="card"><div class="label">Tokens today</div><div class="value" id="tToday">0</div><div class="sub" id="tTodaySub">in / out</div></div>
+  </div>
+
+  <div class="panel">
+    <h2>Cost by day — last 90 days</h2>
+    <div class="body" style="padding: 12px 16px;">
+      <div class="chart-wrap">
+        <div class="y-axis" id="yAxis"></div>
+        <div class="chart-area">
+          <div class="chart-grid" id="chartGrid"></div>
+          <div class="chart" id="chart"></div>
+        </div>
+      </div>
+      <div class="x-axis-title">Date &nbsp;·&nbsp; y-axis is cost in USD ($)</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <h2>Cost by week — last 12 weeks</h2>
+    <div class="body" style="padding: 12px 16px;">
+      <div class="chart-wrap">
+        <div class="y-axis" id="weekYAxis"></div>
+        <div class="chart-area">
+          <div class="chart-grid" id="weekChartGrid"></div>
+          <div class="chart" id="weekChart"></div>
+        </div>
+      </div>
+      <div class="x-axis-title">Week start (Mon) &nbsp;·&nbsp; y-axis is cost in USD ($) &nbsp;·&nbsp; dashed line = weekly limit</div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="tabs">
+      <div class="tab active" data-range="today">Today</div>
+      <div class="tab" data-range="7">Last 7 days</div>
+      <div class="tab" data-range="30">Last 30 days</div>
+      <div class="tab" data-range="90">Last 3 months</div>
+      <div class="tab" data-range="all">All loaded</div>
+    </div>
+    <h2 style="border-bottom:none; padding-bottom:0; display:flex; align-items:center; justify-content:space-between;">
+      <span id="sessionsTitle">Sessions</span>
+      <span id="clearFilters" class="clear-filters">Clear column filters</span>
+    </h2>
+    <div class="body">
+      <table>
+        <thead>
+          <tr id="sessionsHeaderRow">
+            <th data-field="start" data-type="text">Started</th>
+            <th data-field="project" data-type="text">Project</th>
+            <th data-field="models" data-type="text">Model(s)</th>
+            <th class="num" data-field="prompt_count" data-type="num">Prompts</th>
+            <th class="num" data-field="tokens_in" data-type="num">Tokens in</th>
+            <th class="num" data-field="tokens_out" data-type="num">Tokens out</th>
+            <th class="num" data-field="cache_total" data-type="num">Cache r/w</th>
+            <th class="num" data-field="cost" data-type="num">Cost</th>
+          </tr>
+          <tr id="sessionsFilterRow" class="filter-row">
+            <th><input type="text" id="filterStarted" class="col-filter" placeholder="e.g. Aug 12"></th>
+            <th><select id="filterProject" class="col-filter"><option value="">All projects</option></select></th>
+            <th><select id="filterModel" class="col-filter"><option value="">All models</option></select></th>
+            <th class="num"><input type="number" min="0" id="filterPrompts" class="col-filter num-filter" placeholder="min"></th>
+            <th class="num"><input type="number" min="0" id="filterTokensIn" class="col-filter num-filter" placeholder="min"></th>
+            <th class="num"><input type="number" min="0" id="filterTokensOut" class="col-filter num-filter" placeholder="min"></th>
+            <th class="num"><input type="number" min="0" id="filterCache" class="col-filter num-filter" placeholder="min"></th>
+            <th class="num"><input type="number" min="0" step="0.01" id="filterCost" class="col-filter num-filter" placeholder="min $"></th>
+          </tr>
+        </thead>
+        <tbody id="sessionsBody"></tbody>
+      </table>
+      <div class="empty" id="emptyState" style="display:none">No sessions in this range.</div>
+    </div>
+  </div>
+</main>
+
+<script>
+const REFRESH_MS = 30000;
+let currentData = null;
+let range = "today";
+let openSession = null;
+let sortState = { field: "cost", dir: -1, type: "num" };
+
+function fmtMoney(n) { return "$" + (n || 0).toFixed(4).replace(/0+$/, m => m.length > 2 ? m.slice(0,2) : m).replace(/\.$/, ".00"); }
+function fmtMoney2(n) { return "$" + (n || 0).toFixed(2); }
+function fmtTok(n) {
+  n = n || 0;
+  if (n >= 1e6) return (n/1e6).toFixed(2) + "M";
+  if (n >= 1e3) return (n/1e3).toFixed(1) + "k";
+  return String(n);
+}
+function shortProj(p) {
+  if (!p) return "unknown";
+  const parts = p.split("/");
+  return parts[parts.length - 1] || p;
+}
+function timeOnly(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  return d.toLocaleString(undefined, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"});
+}
+
+function fmtDuration(startIso, endIso) {
+  if (!startIso || !endIso) return "—";
+  const ms = new Date(endIso) - new Date(startIso);
+  if (!isFinite(ms) || ms < 0) return "—";
+  const mins = Math.round(ms / 60000);
+  if (mins < 1) return "<1m";
+  if (mins < 60) return `${mins}m`;
+  return `${Math.floor(mins / 60)}h ${mins % 60}m`;
+}
+
+function loadBudget() {
+  const v = localStorage.getItem("claude_daily_budget");
+  return v ? parseFloat(v) : null;
+}
+function saveBudget(v) {
+  if (v === null || isNaN(v)) localStorage.removeItem("claude_daily_budget");
+  else localStorage.setItem("claude_daily_budget", String(v));
+}
+
+function loadWeeklyBudget() {
+  const v = localStorage.getItem("claude_weekly_budget");
+  return v ? parseFloat(v) : 100; // $100/week hard limit by default
+}
+function saveWeeklyBudget(v) {
+  if (v === null || isNaN(v)) localStorage.removeItem("claude_weekly_budget");
+  else localStorage.setItem("claude_weekly_budget", String(v));
+}
+
+function renderWeekly(wtd) {
+  const input = document.getElementById("weeklyBudgetInput");
+  const budget = loadWeeklyBudget();
+  if (input.value === "") input.value = budget;
+
+  const bar = document.getElementById("weeklyBar");
+  const summary = document.getElementById("weeklySummary");
+  const projection = document.getElementById("weeklyProjection");
+
+  const pct = Math.min(100, (wtd.cost / budget) * 100);
+  bar.style.width = pct + "%";
+  bar.style.background = pct < 70 ? "var(--good)" : pct < 100 ? "var(--warn)" : "var(--bad)";
+  summary.textContent = `${fmtMoney2(wtd.cost)} / ${fmtMoney2(budget)}  (${pct.toFixed(0)}%)`;
+
+  const remaining = Math.max(0, budget - wtd.cost);
+  const overUnder = wtd.projected > budget ? "over" : "under";
+  const diff = Math.abs(wtd.projected - budget);
+  projection.innerHTML =
+    `Day ${wtd.days_elapsed} of ${wtd.days_in_week} this week (${wtd.week_start} – ${wtd.week_end}) · ` +
+    `${fmtMoney2(remaining)} left · ` +
+    `projected week total <b>${fmtMoney2(wtd.projected)}</b> ` +
+    `(${fmtMoney2(diff)} ${overUnder} the $${budget} limit)`;
+}
+
+function renderBudget(todayCost) {
+  const input = document.getElementById("budgetInput");
+  const budget = loadBudget();
+  if (budget !== null && input.value === "") input.value = budget;
+
+  const bar = document.getElementById("budgetBar");
+  const summary = document.getElementById("budgetSummary");
+  if (!budget) {
+    bar.style.width = "0%";
+    summary.textContent = "no budget set";
+    return;
+  }
+  const pct = Math.min(100, (todayCost / budget) * 100);
+  bar.style.width = pct + "%";
+  bar.style.background = pct < 70 ? "var(--good)" : pct < 100 ? "var(--warn)" : "var(--bad)";
+  summary.textContent = `${fmtMoney2(todayCost)} / ${fmtMoney2(budget)}  (${pct.toFixed(0)}%)`;
+}
+
+const CHART_H = 90;
+const DAILY_CHART_DAYS = 90;
+const EMPTY_DAY_AGG = { cost: 0, prompts: 0, sessions: 0, tokens_in: 0, tokens_out: 0, cache_read: 0, cache_write: 0 };
+
+function dateRange(endIso, count) {
+  const dates = [];
+  const d = new Date(endIso + "T00:00:00");
+  for (let i = count - 1; i >= 0; i--) {
+    const dd = new Date(d);
+    dd.setDate(dd.getDate() - i);
+    dates.push(dd.toISOString().slice(0, 10));
+  }
+  return dates;
+}
+
+function renderChart(byDate) {
+  // Always render a contiguous DAILY_CHART_DAYS-day window ending today, filling
+  // in $0 for days with no sessions — previously this only plotted days that had
+  // data, which silently skipped gaps and made the timeline look far shorter
+  // (and denser) than it actually is.
+  const days = dateRange(currentData.today, DAILY_CHART_DAYS);
+  const chart = document.getElementById("chart");
+  const yAxis = document.getElementById("yAxis");
+  const grid = document.getElementById("chartGrid");
+  chart.innerHTML = "";
+  yAxis.innerHTML = "";
+  grid.innerHTML = "";
+
+  const dense = days.length > 31;
+  chart.style.gap = dense ? "1px" : "6px";
+
+  const max = Math.max(0.01, ...days.map(d => (byDate[d] || EMPTY_DAY_AGG).cost));
+  // round the axis max up to a "nice" number so ticks read cleanly
+  const niceMax = (() => {
+    const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
+    const norm = max / magnitude;
+    const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+    return nice * magnitude;
+  })();
+
+  const ticks = 4;
+  for (let i = ticks; i >= 0; i--) {
+    const v = (niceMax / ticks) * i;
+    const label = document.createElement("div");
+    label.textContent = "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(2));
+    yAxis.appendChild(label);
+
+    if (i > 0) {
+      const line = document.createElement("div");
+      line.className = "gridline";
+      line.style.top = ((ticks - i) / ticks * CHART_H) + "px";
+      grid.appendChild(line);
+    }
+  }
+
+  // With 90 daily bars there isn't room to label every one — show a label every
+  // 7 days (anchored to today) and rely on the tooltip for the rest.
+  const labelStep = dense ? 7 : 1;
+  days.forEach((d, i) => {
+    const agg = byDate[d] || EMPTY_DAY_AGG;
+    const h = Math.max(2, (agg.cost / niceMax) * CHART_H);
+    const col = document.createElement("div");
+    col.className = "col";
+    col.title = `${d}: ${fmtMoney2(agg.cost)} · ${agg.sessions} sessions · ${agg.prompts} prompts`;
+    const showLabel = (days.length - 1 - i) % labelStep === 0;
+    col.innerHTML = `<div class="bar" style="height:${h}px"></div><div class="day-label">${showLabel ? d.slice(5) : ""}</div>`;
+    chart.appendChild(col);
+  });
+}
+
+const sessionDetailCache = new Map();
+async function loadSessionMessages(sessionId) {
+  if (sessionDetailCache.has(sessionId)) return sessionDetailCache.get(sessionId);
+  const res = await fetch(`/api/session?id=${encodeURIComponent(sessionId)}`);
+  const data = await res.json();
+  const messages = data.messages || [];
+  sessionDetailCache.set(sessionId, messages);
+  return messages;
+}
+
+const WEEK_CHART_H = 150;
+
+function renderWeekChart(weeks) {
+  const limit = loadWeeklyBudget();
+  const chart = document.getElementById("weekChart");
+  const yAxis = document.getElementById("weekYAxis");
+  const grid = document.getElementById("weekChartGrid");
+  chart.innerHTML = ""; yAxis.innerHTML = ""; grid.innerHTML = "";
+  chart.classList.add("chart--month");
+  // The chart box is taller than WEEK_CHART_H: the plot area (bars, gridlines,
+  // limit line) is exactly WEEK_CHART_H so it lines up with the y-axis, and the
+  // extra LABEL_SPACE below is reserved for the week labels so they never sit
+  // on top of the $0 baseline or the limit line.
+  const LABEL_SPACE = 26;
+  chart.style.height = (WEEK_CHART_H + LABEL_SPACE) + "px";
+  grid.style.height = WEEK_CHART_H + "px";
+  yAxis.style.height = WEEK_CHART_H + "px";
+
+  // headroom above the tallest bar/limit so the limit line and value labels
+  // never get clipped against the top edge of the chart
+  const max = Math.max(0.01, limit, ...weeks.map(w => w.cost)) * 1.15;
+  const magnitude = Math.pow(10, Math.floor(Math.log10(max)));
+  const norm = max / magnitude;
+  const nice = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  const niceMax = nice * magnitude;
+
+  const ticks = 5;
+  for (let i = ticks; i >= 0; i--) {
+    const v = (niceMax / ticks) * i;
+    const label = document.createElement("div");
+    label.textContent = "$" + (v >= 10 ? v.toFixed(0) : v.toFixed(2));
+    yAxis.appendChild(label);
+    if (i > 0) {
+      const line = document.createElement("div");
+      line.className = "gridline";
+      line.style.top = ((ticks - i) / ticks * WEEK_CHART_H) + "px";
+      grid.appendChild(line);
+    }
+  }
+
+  // Limit reference line drawn in its own layer ON TOP of the bars (not the
+  // gridline layer, which sits behind them) so it stays visible even when a
+  // bar blows past it — previously it was hidden behind tall over-limit bars.
+  if (limit > 0 && limit <= niceMax) {
+    const top = WEEK_CHART_H - (limit / niceMax) * WEEK_CHART_H;
+    const limitLine = document.createElement("div");
+    limitLine.className = "limit-line";
+    limitLine.style.top = top + "px";
+    const limitLabel = document.createElement("div");
+    limitLabel.className = "limit-label";
+    limitLabel.style.top = top + "px";
+    limitLabel.textContent = `$${limit} limit`;
+    chart.appendChild(limitLine);
+    chart.appendChild(limitLabel);
+  }
+
+  for (const w of weeks) {
+    const h = Math.max(2, (w.cost / niceMax) * WEEK_CHART_H);
+    const over = limit > 0 && w.cost > limit;
+    const color = over ? "var(--bad)" : w.is_current ? "var(--accent)" : "var(--good)";
+    const col = document.createElement("div");
+    col.className = "col";
+    col.title = `${w.range_label}: ${fmtMoney2(w.cost)} · ${w.prompts} prompts` + (limit ? ` · ${(w.cost/limit*100).toFixed(0)}% of $${limit} limit` : "");
+    col.innerHTML =
+      `<div class="plot-box" style="height:${WEEK_CHART_H}px">` +
+      `  <div class="value-label" style="color:${color}">${fmtMoney2(w.cost)}</div>` +
+      `  <div class="bar" style="height:${h}px; width:65%; max-width:60px; background:${color}"></div>` +
+      `</div>` +
+      `<div class="day-label">${w.label}${w.is_current ? " (so far)" : ""}</div>`;
+    chart.appendChild(col);
+  }
+}
+
+function filterSessions(sessions) {
+  const today = currentData.today;
+  if (range === "today") sessions = sessions.filter(s => s.date === today);
+  else if (range !== "all") {
+    const days = parseInt(range, 10);
+    const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - days);
+    sessions = sessions.filter(s => new Date(s.start) >= cutoff);
+  }
+  return applyColumnFilters(sessions);
+}
+
+const columnFilters = {
+  started: "", project: "", model: "",
+  minPrompts: null, minTokensIn: null, minTokensOut: null, minCache: null, minCost: null,
+};
+
+function applyColumnFilters(sessions) {
+  return sessions.filter(s => {
+    if (columnFilters.started && !timeOnly(s.start).toLowerCase().includes(columnFilters.started.toLowerCase())) return false;
+    if (columnFilters.project && s.project !== columnFilters.project) return false;
+    if (columnFilters.model && !s.models.includes(columnFilters.model)) return false;
+    if (columnFilters.minPrompts != null && s.prompt_count < columnFilters.minPrompts) return false;
+    if (columnFilters.minTokensIn != null && s.tokens.input < columnFilters.minTokensIn) return false;
+    if (columnFilters.minTokensOut != null && s.tokens.output < columnFilters.minTokensOut) return false;
+    if (columnFilters.minCache != null && (s.tokens.cache_read + s.tokens.cache_write) < columnFilters.minCache) return false;
+    if (columnFilters.minCost != null && s.cost < columnFilters.minCost) return false;
+    return true;
+  });
+}
+
+function populateFilterDropdowns(allSessions) {
+  const projectSel = document.getElementById("filterProject");
+  const modelSel = document.getElementById("filterModel");
+
+  const projects = [...new Set(allSessions.map(s => s.project))].sort((a, b) => shortProj(a).localeCompare(shortProj(b)));
+  const models = [...new Set(allSessions.flatMap(s => s.models))].sort();
+
+  const rebuild = (select, values, formatFn) => {
+    const prevValue = select.value;
+    const optionValues = ["", ...values];
+    if (select.dataset.optionsKey === optionValues.join("|")) return; // no change, keep as-is
+    select.dataset.optionsKey = optionValues.join("|");
+    select.innerHTML = "";
+    for (const v of optionValues) {
+      const opt = document.createElement("option");
+      opt.value = v;
+      opt.textContent = v === "" ? select.dataset.allLabel : formatFn(v);
+      select.appendChild(opt);
+    }
+    select.value = values.includes(prevValue) ? prevValue : "";
+  };
+
+  projectSel.dataset.allLabel = "All projects";
+  modelSel.dataset.allLabel = "All models";
+  rebuild(projectSel, projects, shortProj);
+  rebuild(modelSel, models, v => v);
+}
+
+function sortValue(s, field) {
+  switch (field) {
+    case "start": return s.start || "";
+    case "project": return shortProj(s.project).toLowerCase();
+    case "models": return (s.models[0] || "").toLowerCase();
+    case "prompt_count": return s.prompt_count;
+    case "tokens_in": return s.tokens.input;
+    case "tokens_out": return s.tokens.output;
+    case "cache_total": return s.tokens.cache_read + s.tokens.cache_write;
+    case "cost": return s.cost;
+    default: return 0;
+  }
+}
+
+function updateHeaderArrows() {
+  document.querySelectorAll("#sessionsHeaderRow th[data-field]").forEach(th => {
+    const isSorted = th.dataset.field === sortState.field;
+    th.classList.toggle("sorted", isSorted);
+    const existing = th.querySelector(".arrow");
+    if (existing) existing.remove();
+    if (isSorted) {
+      const arrow = document.createElement("span");
+      arrow.className = "arrow";
+      arrow.textContent = sortState.dir === 1 ? "▲" : "▼";
+      th.appendChild(arrow);
+    }
+  });
+}
+
+function renderSessions() {
+  populateFilterDropdowns(currentData.sessions);
+  const { field, dir, type } = sortState;
+  const sessions = filterSessions(currentData.sessions).slice().sort((a, b) => {
+    const av = sortValue(a, field), bv = sortValue(b, field);
+    if (type === "num") return (av - bv) * dir;
+    return String(av).localeCompare(String(bv)) * dir;
+  });
+  updateHeaderArrows();
+  const body = document.getElementById("sessionsBody");
+  const empty = document.getElementById("emptyState");
+  body.innerHTML = "";
+  empty.style.display = sessions.length ? "none" : "block";
+
+  const titleMap = {today: "Today", "7": "Last 7 days", "30": "Last 30 days", "90": "Last 3 months", all: "All loaded"};
+  document.getElementById("sessionsTitle").textContent = `Sessions — ${titleMap[range]} (${sessions.length})`;
+
+  for (const s of sessions) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${timeOnly(s.start)}</td>
+      <td>${shortProj(s.project)}<div class="proj">${s.session_id.slice(0,8)}</div></td>
+      <td>${s.models.map(m => `<span class="model-tag">${m}</span>`).join("") || "—"}</td>
+      <td class="num">${s.prompt_count}</td>
+      <td class="num">${fmtTok(s.tokens.input)}</td>
+      <td class="num">${fmtTok(s.tokens.output)}</td>
+      <td class="num">${fmtTok(s.tokens.cache_read)} / ${fmtTok(s.tokens.cache_write)}</td>
+      <td class="num">${fmtMoney2(s.cost)}</td>
+    `;
+    tr.addEventListener("click", () => {
+      openSession = openSession === s.session_id ? null : s.session_id;
+      renderSessions();
+    });
+    body.appendChild(tr);
+
+    if (openSession === s.session_id) {
+      const detail = document.createElement("tr");
+      detail.className = "detail open";
+      const td = document.createElement("td");
+      td.colSpan = 8;
+
+      const summary = document.createElement("div");
+      summary.className = "detail-summary";
+      summary.innerHTML = `
+        <div class="stat"><div class="k">Project</div><div class="v" title="${s.project}">${s.project}</div></div>
+        <div class="stat"><div class="k">Session ID</div><div class="v">${s.session_id}</div></div>
+        <div class="stat"><div class="k">Duration</div><div class="v">${fmtDuration(s.start, s.end)}</div></div>
+        <div class="stat"><div class="k">Model(s)</div><div class="v">${s.models.join(", ") || "—"}</div></div>
+        <div class="stat"><div class="k">Prompts</div><div class="v">${s.prompt_count}</div></div>
+        <div class="stat"><div class="k">Tokens in / out</div><div class="v">${fmtTok(s.tokens.input)} / ${fmtTok(s.tokens.output)}</div></div>
+        <div class="stat"><div class="k">Cache read / write</div><div class="v">${fmtTok(s.tokens.cache_read)} / ${fmtTok(s.tokens.cache_write)}</div></div>
+        <div class="stat"><div class="k">Total cost</div><div class="v cost-highlight">${fmtMoney2(s.cost)}</div></div>
+      `;
+
+      const list = document.createElement("div");
+      list.className = "msg-list";
+      list.innerHTML = `<div class="msg">Loading…</div>`;
+      loadSessionMessages(s.session_id).then(messages => {
+        list.innerHTML = "";
+        if (!messages.length) {
+          list.innerHTML = `<div class="msg">No message text captured for this session.</div>`;
+          return;
+        }
+        for (const m of messages) {
+          const div = document.createElement("div");
+          div.className = "msg " + m.role;
+          const costStr = m.cost ? `<span class="cost">${fmtMoney(m.cost)}</span>` : "";
+          div.innerHTML = `<span class="who">${m.role === "user" ? "You" : (m.model || "Claude")}</span><span class="when">${timeOnly(m.ts)}</span>${costStr}<div class="txt"></div>`;
+          div.querySelector(".txt").textContent = m.text;
+          list.appendChild(div);
+        }
+      }).catch(() => {
+        list.innerHTML = `<div class="msg">Failed to load messages.</div>`;
+      });
+      td.appendChild(summary);
+      td.appendChild(list);
+      detail.appendChild(td);
+      body.appendChild(detail);
+    }
+  }
+}
+
+function render() {
+  if (!currentData) return;
+  const todayAgg = currentData.by_date[currentData.today] || {cost:0, sessions:0, prompts:0, tokens_in:0, tokens_out:0, cache_read:0, cache_write:0};
+
+  document.getElementById("meta").textContent = "updated " + new Date(currentData.generated_at).toLocaleTimeString();
+  document.getElementById("cToday").textContent = fmtMoney2(todayAgg.cost);
+  document.getElementById("sToday").textContent = todayAgg.sessions;
+  document.getElementById("pToday").textContent = todayAgg.prompts;
+  document.getElementById("tToday").textContent = fmtTok(todayAgg.tokens_in + todayAgg.tokens_out);
+  document.getElementById("tTodaySub").textContent = `${fmtTok(todayAgg.tokens_in)} in / ${fmtTok(todayAgg.tokens_out)} out`;
+  document.getElementById("cTodaySub").textContent = `across ${todayAgg.sessions} session(s)`;
+  document.getElementById("sTodaySub").textContent = `${todayAgg.prompts} prompts sent`;
+
+  renderBudget(todayAgg.cost);
+  renderWeekly(currentData.week_to_date);
+  renderChart(currentData.by_date);
+  renderWeekChart(currentData.weeks);
+  renderSessions();
+}
+
+async function refresh() {
+  try {
+    const res = await fetch("/api/data");
+    currentData = await res.json();
+    render();
+  } catch (e) {
+    document.getElementById("meta").textContent = "fetch failed — is app.py still running?";
+  }
+}
+
+document.getElementById("budgetInput").addEventListener("change", (e) => {
+  const v = parseFloat(e.target.value);
+  saveBudget(isNaN(v) ? null : v);
+  render();
+});
+
+document.getElementById("weeklyBudgetInput").addEventListener("change", (e) => {
+  const v = parseFloat(e.target.value);
+  saveWeeklyBudget(isNaN(v) ? null : v);
+  render();
+});
+
+document.querySelectorAll(".tab").forEach(tab => {
+  tab.addEventListener("click", () => {
+    document.querySelectorAll(".tab").forEach(t => t.classList.remove("active"));
+    tab.classList.add("active");
+    range = tab.dataset.range;
+    openSession = null;
+    renderSessions();
+  });
+});
+
+document.querySelectorAll("#sessionsHeaderRow th[data-field]").forEach(th => {
+  th.addEventListener("click", () => {
+    const field = th.dataset.field;
+    const type = th.dataset.type;
+    if (sortState.field === field) {
+      sortState.dir *= -1;
+    } else {
+      sortState = { field, type, dir: type === "num" ? -1 : 1 };
+    }
+    renderSessions();
+  });
+});
+
+function bindNumFilter(id, key) {
+  document.getElementById(id).addEventListener("input", (e) => {
+    const v = e.target.value === "" ? null : parseFloat(e.target.value);
+    columnFilters[key] = (v == null || isNaN(v)) ? null : v;
+    renderSessions();
+  });
+}
+
+document.getElementById("filterStarted").addEventListener("input", (e) => {
+  columnFilters.started = e.target.value;
+  renderSessions();
+});
+document.getElementById("filterProject").addEventListener("change", (e) => {
+  columnFilters.project = e.target.value;
+  renderSessions();
+});
+document.getElementById("filterModel").addEventListener("change", (e) => {
+  columnFilters.model = e.target.value;
+  renderSessions();
+});
+bindNumFilter("filterPrompts", "minPrompts");
+bindNumFilter("filterTokensIn", "minTokensIn");
+bindNumFilter("filterTokensOut", "minTokensOut");
+bindNumFilter("filterCache", "minCache");
+bindNumFilter("filterCost", "minCost");
+
+document.getElementById("clearFilters").addEventListener("click", () => {
+  columnFilters.started = ""; columnFilters.project = ""; columnFilters.model = "";
+  columnFilters.minPrompts = columnFilters.minTokensIn = columnFilters.minTokensOut =
+    columnFilters.minCache = columnFilters.minCost = null;
+  document.querySelectorAll(".col-filter").forEach(el => { el.value = ""; });
+  renderSessions();
+});
+
+refresh();
+setInterval(refresh, REFRESH_MS);
+</script>
+</body>
+</html>
